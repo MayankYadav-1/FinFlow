@@ -1,0 +1,88 @@
+{
+  "annotations": {
+    "list": []
+  },
+  "editable": false,
+  "graphTooltip": 0,
+  "panels": [
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "id": 1,
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } },
+      "targets": [{ "expr": "sum(rate(finfow_transfers_total{status=\"success\"}[5m]))", "legendFormat": "successful transfers/s", "refId": "A" }],
+      "title": "Successful transfer rate",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "id": 2,
+      "targets": [{ "expr": "sum(increase(finfow_transfers_total{status=\"failure\"}[5m]))", "legendFormat": "failed transfers", "refId": "A" }],
+      "title": "Transfer failures (5m)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ms" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "id": 3,
+      "targets": [{ "expr": "1000 * sum(rate(finfow_transfer_duration_seconds_sum[5m])) / clamp_min(sum(rate(finfow_transfer_duration_seconds_count[5m])), 0.000001)", "legendFormat": "average transfer latency", "refId": "A" }],
+      "title": "Transfer latency",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "id": 4,
+      "targets": [{ "expr": "finflow_outbox_pending", "legendFormat": "pending events", "refId": "A" }],
+      "title": "Pending outbox events",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 16 },
+      "id": 5,
+      "targets": [{ "expr": "sum by (status) (rate(finfow_outbox_events_total{status=~\"published|publish_failure\"}[5m]))", "legendFormat": "{{status}}", "refId": "A" }],
+      "title": "Outbox publishing activity",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 16 },
+      "id": 6,
+      "targets": [{ "expr": "sum by (status) (rate(finfow_kafka_events_total[5m]))", "legendFormat": "{{status}}", "refId": "A" }],
+      "title": "Kafka event processing",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 24 },
+      "id": 7,
+      "targets": [{ "expr": "sum(rate(finfow_rate_limit_rejections_total[5m]))", "legendFormat": "rejections/s", "refId": "A" }],
+      "title": "Transfer rate-limit rejections",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 24 },
+      "id": 8,
+      "targets": [{ "expr": "sum(rate(finfow_websocket_notifications_total[5m]))", "legendFormat": "notifications/s", "refId": "A" }],
+      "title": "WebSocket notifications",
+      "type": "timeseries"
+    }
+  ],
+  "refresh": "15s",
+  "schemaVersion": 39,
+  "time": { "from": "now-1h", "to": "now" },
+  "title": "FinFlow V4 Operations",
+  "uid": "finflow-v4-operations",
+  "version": 1
+}

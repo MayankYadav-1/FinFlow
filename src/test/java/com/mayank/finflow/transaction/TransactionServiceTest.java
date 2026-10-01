@@ -6,7 +6,13 @@ import com.mayank.finflow.audit.AuditLog;
 import com.mayank.finflow.audit.AuditLogRepository;
 import com.mayank.finflow.idempotency.IdempotencyKey;
 import com.mayank.finflow.idempotency.IdempotencyKeyRepository;
+import com.mayank.finflow.metrics.FinFlowMetrics;
+import com.mayank.finflow.outbox.OutboxEvent;
+import com.mayank.finflow.outbox.OutboxEventRepository;
+import com.mayank.finflow.outbox.OutboxEventStatus;
 import com.mayank.finflow.user.User;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -49,16 +55,23 @@ class TransactionServiceTest {
     @Mock
     private IdempotencyKeyRepository idempotencyKeys;
 
+        @Mock
+        private OutboxEventRepository outboxEvents;
+
     @Mock
     private AuditLogRepository auditLogs;
 
-    private TransactionService service;
+        private TransactionService service;
+        private SimpleMeterRegistry meterRegistry;
     private Account source;
     private Account destination;
 
     @BeforeEach
     void setUp() {
-        service = new TransactionService(accounts, transactions, idempotencyKeys, auditLogs);
+        meterRegistry = new SimpleMeterRegistry();
+        FinFlowMetrics metrics = new FinFlowMetrics(meterRegistry, outboxEvents);
+        service = new TransactionService(accounts, transactions, idempotencyKeys, auditLogs,
+                outboxEvents, new ObjectMapper().findAndRegisterModules(), metrics);
         OffsetDateTime now = OffsetDateTime.now();
         User owner = new User(USER_ID, "owner@example.test", "hash", now);
         source = new Account(SOURCE_ID, owner, "SOURCE-ACCOUNT", "INR",
@@ -87,6 +100,39 @@ class TransactionServiceTest {
         assertThat(transactionCaptor.getValue()).isSameAs(result);
         verify(idempotencyKeys).save(any(IdempotencyKey.class));
         verify(auditLogs).save(any(AuditLog.class));
+        ArgumentCaptor<OutboxEvent> outboxCaptor = ArgumentCaptor.forClass(OutboxEvent.class);
+        verify(outboxEvents).save(outboxCaptor.capture());
+        assertThat(outboxCaptor.getValue().getId()).isEqualTo(
+                UUID.fromString(outboxCaptor.getValue().getPayload().get("eventId").asText()));
+        assertThat(outboxCaptor.getValue().getAggregateId()).isEqualTo(result.getId());
+        assertThat(outboxCaptor.getValue().getEventType()).isEqualTo("TRANSACTION_TRANSFERRED");
+        assertThat(outboxCaptor.getValue().getStatus()).isEqualTo(OutboxEventStatus.PENDING);
+        assertThat(counter("finflow.transfers", "operation", "transfer", "status", "attempt")).isEqualTo(1.0);
+        assertThat(counter("finflow.transfers", "operation", "transfer", "status", "success")).isEqualTo(1.0);
+        assertThat(meterRegistry.get("finflow.transfer.duration").tag("status", "success").timer().count())
+                .isEqualTo(1);
+        assertThat(counter("finflow.outbox.events", "event_type", "TRANSACTION_TRANSFERRED",
+                "status", "created")).isEqualTo(1.0);
+    }
+
+    @Test
+    void successfulDepositPersistsOutboxEvent() {
+        when(accounts.findByIdForUpdate(SOURCE_ID)).thenReturn(Optional.of(source));
+        when(transactions.save(any(TransactionRecord.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+
+        TransactionRecord result = service.deposit(USER_ID, SOURCE_ID, AMOUNT);
+
+        assertThat(source.getBalance()).isEqualByComparingTo("11000.00");
+        ArgumentCaptor<OutboxEvent> outboxCaptor = ArgumentCaptor.forClass(OutboxEvent.class);
+        verify(outboxEvents).save(outboxCaptor.capture());
+        assertThat(outboxCaptor.getValue().getAggregateId()).isEqualTo(result.getId());
+        assertThat(outboxCaptor.getValue().getEventType()).isEqualTo("TRANSACTION_DEPOSITED");
+        assertThat(outboxCaptor.getValue().getPayload().get("transactionId").asText())
+                .isEqualTo(result.getId().toString());
+        assertThat(counter("finflow.deposits", "operation", "deposit", "status", "success")).isEqualTo(1.0);
+        assertThat(counter("finflow.outbox.events", "event_type", "TRANSACTION_DEPOSITED",
+                "status", "created")).isEqualTo(1.0);
     }
 
     @Test
@@ -101,6 +147,9 @@ class TransactionServiceTest {
         assertThat(source.getBalance()).isEqualByComparingTo("10000.00");
         assertThat(destination.getBalance()).isEqualByComparingTo("0.00");
         verifyNoWrites();
+        assertThat(counter("finflow.transfers", "operation", "transfer", "status", "failure")).isEqualTo(1.0);
+        assertThat(meterRegistry.get("finflow.transfer.duration").tag("status", "failure").timer().count())
+                .isEqualTo(1);
     }
 
     @Test
@@ -152,9 +201,11 @@ class TransactionServiceTest {
                 AMOUNT, REFERENCE, IDEMPOTENCY_KEY);
 
         assertThat(replay).isSameAs(original);
-        verifyNoInteractions(accounts, auditLogs);
+        verifyNoInteractions(accounts, auditLogs, outboxEvents);
         verify(transactions, never()).save(any(TransactionRecord.class));
         verify(idempotencyKeys, never()).save(any(IdempotencyKey.class));
+        assertThat(counter("finflow.transfers", "operation", "transfer", "status", "attempt")).isEqualTo(1.0);
+        assertThat(counter("finflow.transfers", "operation", "transfer", "status", "success")).isEqualTo(1.0);
     }
 
     @Test
@@ -170,7 +221,7 @@ class TransactionServiceTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("Idempotency key reused with a different request");
 
-        verifyNoInteractions(accounts, transactions, auditLogs);
+        verifyNoInteractions(accounts, transactions, auditLogs, outboxEvents);
         verify(idempotencyKeys, never()).save(any(IdempotencyKey.class));
     }
 
@@ -183,7 +234,12 @@ class TransactionServiceTest {
         verify(transactions, never()).save(any(TransactionRecord.class));
         verify(idempotencyKeys, never()).save(any(IdempotencyKey.class));
         verify(auditLogs, never()).save(any(AuditLog.class));
+        verify(outboxEvents, never()).save(any(OutboxEvent.class));
     }
+
+        private double counter(String name, String... tags) {
+                return meterRegistry.get(name).tags(tags).counter().count();
+        }
 
     private static String requestHash(UUID sourceId, UUID destinationId, BigDecimal amount, String reference) {
         String value = sourceId + "|" + destinationId + "|" + amount + "|" + reference;

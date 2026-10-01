@@ -12,6 +12,8 @@ It does **not** move real money. It simulates accounts and transfers so we can s
 - Idempotent transfer requests
 - Immutable transaction records
 - Audit logging
+- Transactional outbox and Kafka event delivery
+- Redis consumer deduplication and transfer rate limiting
 - Database migrations
 - Integration testing
 - API documentation
@@ -22,6 +24,9 @@ It does **not** move real money. It simulates accounts and transfers so we can s
 - Spring Boot
 - Spring Security + JWT
 - PostgreSQL
+- Kafka
+- Redis
+- Spring WebSocket / STOMP
 - Spring Data JPA / Hibernate
 - Flyway
 - Maven
@@ -31,17 +36,21 @@ It does **not** move real money. It simulates accounts and transfers so we can s
 
 ## Run
 
-### 1. Start PostgreSQL
+### 1. Start infrastructure
 
 ```bash
 docker compose up -d
 ```
 
-### 2. Start the API
+Compose starts PostgreSQL on `localhost:5434`, Kafka on `localhost:9092`, and Redis on `localhost:6379`.
+
+### 2. Start the API locally
 
 ```bash
 mvn spring-boot:run
 ```
+
+The application accepts `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `KAFKA_BOOTSTRAP_SERVERS`, `REDIS_HOST`, and `REDIS_PORT` environment overrides. PostgreSQL remains the source of truth for balances and transactions.
 
 API base URL:
 
@@ -78,7 +87,68 @@ http://localhost:8080/actuator/health
 
 The database is the source of truth.
 
-Redis/Kafka will be added in later milestones rather than being added just to increase the technology list.
+## V2 Reliability
+
+### Transactional outbox
+
+Deposits and transfers write their transaction record, audit record, and JSONB outbox event in the same PostgreSQL transaction as the account balance changes. A scheduled publisher claims pending rows with `FOR UPDATE SKIP LOCKED`, sends them to Kafka, and marks them published only after Kafka acknowledges the send.
+
+This is **at-least-once delivery**, not exactly-once delivery. If the application stops after Kafka accepts an event but before PostgreSQL commits its published status, the event can be sent again. Consumers must therefore be idempotent.
+
+### Kafka topics and retries
+
+- `transaction-events`: transaction event stream
+- `transaction-events.dlq`: events whose consumer processing failed after the configured retries
+
+The consumer uses Spring Kafka's error handler for two retries after the initial attempt. Failed handling leaves the Redis deduplication claim available for retry; events recovered after retries are exhausted are published to the DLQ.
+
+### Redis responsibilities
+
+Redis is used only for consumer event deduplication and transfer API rate-limit counters. Deduplication uses an atomic claim keyed by `finflow:event:processed:{eventId}` with a configurable TTL. Transfer requests use an atomic Redis fixed-window counter keyed by authenticated user ID; the defaults allow 30 requests per minute. `TRANSFER_RATE_LIMIT_MAX_REQUESTS` and `TRANSFER_RATE_LIMIT_WINDOW` configure that limit. Redis never stores account balances or replaces PostgreSQL financial state.
+
+## Tests
+
+Run the full suite (Docker is required for Testcontainers):
+
+```bash
+mvn clean test
+```
+
+Run focused transaction, outbox, Kafka, and Redis tests:
+
+```bash
+mvn -Dtest=TransactionServiceTest,FinFlowIntegrationTest,OutboxPublisherTest test
+```
+
+## V3.1 Real-Time Notifications
+
+Clients connect to the WebSocket/STOMP endpoint at `/ws`. They authenticate in the STOMP `CONNECT` frame with `Authorization: Bearer <token>` and subscribe to `/user/queue/transactions`. The server derives the user destination from the verified JWT subject; clients cannot select another user's destination. `WEBSOCKET_ALLOWED_ORIGINS` configures permitted browser origins.
+
+Notifications are emitted only after a Kafka transaction event passes the existing consumer processing and Redis deduplication step. Each notification contains `eventId`, `transactionId`, `eventType`, `amount`, `currency`, and `timestamp`. Delivery remains at-least-once, so clients can use `eventId` to ignore a duplicate notification after a process failure.
+
+## V4.1 Observability
+
+Micrometer instruments transaction, outbox, Kafka, Redis rate-limit, and WebSocket operations. Spring Boot Actuator exposes the Prometheus scrape at `http://localhost:8080/actuator/prometheus`; `/actuator/health`, `/actuator/info`, and `/actuator/metrics` are also available to authenticated callers. Only the scrape endpoint is permitted without an application token, and metric labels are limited to fixed operation, status, and event-type values.
+
+Start the local observability services after starting FinFlow on port 8080:
+
+```bash
+docker compose up -d prometheus grafana
+```
+
+Prometheus is available at `http://localhost:9090`; Grafana is at `http://localhost:3000` (first login uses Grafana's local default `admin` credentials and prompts for a password change). Prometheus scrapes `host.docker.internal:8080/actuator/prometheus` every 15 seconds. The provisioned `FinFlow V4 Operations` dashboard is available in Grafana.
+
+Important metrics:
+
+- `finflow_transfers_total`: transfer attempts, successes, and failures by status.
+- `finflow_transfer_duration_seconds`: transfer call duration by result status.
+- `finflow_deposits_total`: successful deposit operations.
+- `finflow_outbox_events_total` and `finflow_outbox_pending`: outbox creation/publication results and current backlog.
+- `finflow_kafka_events_total`: processed, failed, and duplicate event counts.
+- `finflow_rate_limit_rejections_total`: transfer requests rejected by the distributed limit.
+- `finflow_websocket_notifications_total`: notifications sent to authenticated users.
+
+No user, account, transaction, idempotency, or token identifiers are metric labels.
 
 ## Roadmap
 

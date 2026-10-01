@@ -18,13 +18,59 @@ spring:
   flyway:
     enabled: true
 
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      acks: all
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      properties:
+        enable.idempotence: true
+    consumer:
+      bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+      group-id: ${KAFKA_CONSUMER_GROUP_ID:finflow-transaction-events}
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+    listener:
+      auto-startup: ${KAFKA_CONSUMER_AUTO_STARTUP:true}
+      ack-mode: record
+
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      timeout: ${REDIS_TIMEOUT:2s}
+
 management:
   endpoints:
     web:
       exposure:
-        include: health,info,metrics
+        include: health,info,metrics,prometheus
 
 finflow:
+  kafka:
+    transaction-topic: ${KAFKA_TRANSACTION_TOPIC:transaction-events}
+    dead-letter-topic: ${KAFKA_DEAD_LETTER_TOPIC:transaction-events.dlq}
+    retry:
+      initial-interval: ${KAFKA_RETRY_INITIAL_INTERVAL:250ms}
+      max-retries: ${KAFKA_RETRY_MAX_RETRIES:2}
+  outbox:
+    publisher:
+      enabled: ${OUTBOX_PUBLISHER_ENABLED:true}
+      batch-size: ${OUTBOX_BATCH_SIZE:100}
+      poll-interval-ms: ${OUTBOX_POLL_INTERVAL_MS:1000}
+      ack-timeout: ${OUTBOX_PUBLISH_ACK_TIMEOUT:5s}
+  redis:
+    event-deduplication-ttl: ${REDIS_EVENT_DEDUP_TTL:7d}
+    event-claim-ttl: ${REDIS_EVENT_CLAIM_TTL:5m}
+  rate-limit:
+    transfer:
+      max-requests: ${TRANSFER_RATE_LIMIT_MAX_REQUESTS:30}
+      window: ${TRANSFER_RATE_LIMIT_WINDOW:1m}
+  websocket:
+    allowed-origins: ${WEBSOCKET_ALLOWED_ORIGINS:http://localhost:3000}
   jwt:
     secret: ${JWT_SECRET:change-this-development-secret-to-a-long-random-value-1234567890}
     expiration-minutes: 60

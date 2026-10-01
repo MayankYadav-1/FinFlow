@@ -1,8 +1,14 @@
 package com.mayank.finflow.transaction;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mayank.finflow.account.*;
 import com.mayank.finflow.audit.*;
 import com.mayank.finflow.idempotency.*;
+import com.mayank.finflow.metrics.FinFlowMetrics;
+import com.mayank.finflow.outbox.OutboxEvent;
+import com.mayank.finflow.outbox.OutboxEventRepository;
+import com.mayank.finflow.outbox.TransactionEventPayload;
+import io.micrometer.core.instrument.Timer;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -19,15 +25,24 @@ public class TransactionService {
     private final TransactionRepository transactions;
     private final IdempotencyKeyRepository idempotencyKeys;
     private final AuditLogRepository auditLogs;
+    private final OutboxEventRepository outboxEvents;
+    private final ObjectMapper objectMapper;
+    private final FinFlowMetrics metrics;
 
     public TransactionService(AccountRepository accounts,
                               TransactionRepository transactions,
                               IdempotencyKeyRepository idempotencyKeys,
-                              AuditLogRepository auditLogs) {
+                              AuditLogRepository auditLogs,
+                              OutboxEventRepository outboxEvents,
+                              ObjectMapper objectMapper,
+                              FinFlowMetrics metrics) {
         this.accounts = accounts;
         this.transactions = transactions;
         this.idempotencyKeys = idempotencyKeys;
         this.auditLogs = auditLogs;
+        this.outboxEvents = outboxEvents;
+        this.objectMapper = objectMapper;
+        this.metrics = metrics;
     }
 
     @Transactional
@@ -52,6 +67,8 @@ public class TransactionService {
         TransactionRecord saved = transactions.save(tx);
         auditLogs.save(new AuditLog(UUID.randomUUID(), userId, "ACCOUNT_DEPOSIT",
                 "TRANSACTION", saved.getId(), "Simulated deposit", OffsetDateTime.now()));
+        saveOutboxEvent(userId, saved);
+        metrics.depositSuccess();
         return saved;
     }
 
@@ -59,6 +76,26 @@ public class TransactionService {
     public TransactionRecord transfer(UUID userId, UUID sourceId, UUID destinationId,
                                       BigDecimal amount, String reference,
                                       String idempotencyKey) {
+        Timer.Sample duration = metrics.startTransferTimer();
+        metrics.transferAttempt();
+        String result = "failure";
+        try {
+            TransactionRecord transaction = executeTransfer(userId, sourceId, destinationId,
+                    amount, reference, idempotencyKey);
+            metrics.transferSuccess();
+            result = "success";
+            return transaction;
+        } catch (RuntimeException exception) {
+            metrics.transferFailure();
+            throw exception;
+        } finally {
+            metrics.stopTransferTimer(duration, result);
+        }
+    }
+
+    private TransactionRecord executeTransfer(UUID userId, UUID sourceId, UUID destinationId,
+                                              BigDecimal amount, String reference,
+                                              String idempotencyKey) {
         validateAmount(amount);
 
         String hash = sha256(sourceId + "|" + destinationId + "|" + amount + "|" + reference);
@@ -108,8 +145,38 @@ public class TransactionService {
 
         auditLogs.save(new AuditLog(UUID.randomUUID(), userId, "TRANSFER_COMPLETED",
                 "TRANSACTION", tx.getId(), reference, OffsetDateTime.now()));
+        saveOutboxEvent(userId, tx);
 
         return tx;
+    }
+
+    private void saveOutboxEvent(UUID userId, TransactionRecord transaction) {
+        UUID eventId = UUID.randomUUID();
+        String eventType = switch (transaction.getType()) {
+            case DEPOSIT -> "TRANSACTION_DEPOSITED";
+            case TRANSFER -> "TRANSACTION_TRANSFERRED";
+        };
+        TransactionEventPayload payload = new TransactionEventPayload(
+                eventId,
+                transaction.getId(),
+                userId,
+                transaction.getType(),
+                transaction.getSourceAccountId(),
+                transaction.getDestinationAccountId(),
+                transaction.getAmount(),
+                transaction.getCurrency(),
+                transaction.getReference(),
+                transaction.getCreatedAt()
+        );
+        outboxEvents.save(new OutboxEvent(
+                eventId,
+                "TRANSACTION",
+                transaction.getId(),
+                eventType,
+                objectMapper.valueToTree(payload),
+                OffsetDateTime.now()
+        ));
+            metrics.outboxCreated(eventType);
     }
 
     private void validateAmount(BigDecimal amount) {
