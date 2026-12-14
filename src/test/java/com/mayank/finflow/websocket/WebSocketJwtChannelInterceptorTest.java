@@ -12,6 +12,7 @@ import org.springframework.messaging.MessageDeliveryException;
 import org.springframework.messaging.simp.stomp.StompCommand;
 import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
 import org.springframework.messaging.support.MessageBuilder;
+import org.springframework.messaging.support.MessageHeaderAccessor;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.AuthorityUtils;
 
@@ -49,6 +50,22 @@ class WebSocketJwtChannelInterceptorTest {
 
         assertThat(StompHeaderAccessor.wrap(authenticated).getUser().getName())
                 .isEqualTo(USER_ID.toString());
+    }
+
+    @Test
+    void validConnectSetsPrincipalOnTheInboundAccessorSoTheSessionKeepsIt() {
+        when(jwtService.isValid(TOKEN)).thenReturn(true);
+        when(jwtService.extractUserId(TOKEN)).thenReturn(USER_ID);
+        Message<byte[]> connect = connectMessage("Bearer " + TOKEN);
+
+        interceptor.preSend(connect, channel);
+
+        // Spring's STOMP handler reads the user from the original message's accessor after
+        // the interceptors run; a principal set only on a copy would be lost for SUBSCRIBE.
+        StompHeaderAccessor inbound = MessageHeaderAccessor.getAccessor(connect, StompHeaderAccessor.class);
+        assertThat(inbound).isNotNull();
+        assertThat(inbound.getUser()).isNotNull();
+        assertThat(inbound.getUser().getName()).isEqualTo(USER_ID.toString());
     }
 
     @Test
