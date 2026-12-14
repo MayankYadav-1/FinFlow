@@ -83,6 +83,10 @@ Open `http://localhost:5173`. The Vite dev server forwards `/api` and `/ws` to t
 
 ## Web app
 
+![Accounts dashboard with live Kafka events](docs/screenshots/accounts.png)
+
+![Transfer replayed five times with the same Idempotency-Key: one transaction, one balance change](docs/screenshots/transfer.png)
+
 The `frontend/` folder is a React + TypeScript app built with Vite. It talks only to the REST and WebSocket APIs above.
 
 - **Sign up / log in:** calls `/api/auth/register` and `/api/auth/login` and keeps the JWT in session storage for the browser tab.
