@@ -70,7 +70,7 @@ finflow:
       max-requests: ${TRANSFER_RATE_LIMIT_MAX_REQUESTS:30}
       window: ${TRANSFER_RATE_LIMIT_WINDOW:1m}
   websocket:
-    allowed-origins: ${WEBSOCKET_ALLOWED_ORIGINS:http://localhost:3000}
+    allowed-origins: ${WEBSOCKET_ALLOWED_ORIGINS:http://localhost:3000,http://localhost:5173}
   jwt:
     secret: ${JWT_SECRET:change-this-development-secret-to-a-long-random-value-1234567890}
     expiration-minutes: 60

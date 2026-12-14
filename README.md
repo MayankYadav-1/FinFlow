@@ -33,6 +33,7 @@ It does **not** move real money. It simulates accounts and transfers so we can s
 - Docker Compose
 - JUnit / Spring Boot Test
 - Spring Actuator
+- React + TypeScript (Vite) frontend
 
 ## Run
 
@@ -70,18 +71,39 @@ Actuator:
 http://localhost:8080/actuator/health
 ```
 
+### 3. Start the web app
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Open `http://localhost:5173`. The Vite dev server forwards `/api` and `/ws` to the API on port 8080, so no CORS setup is needed. Set `FINFLOW_API_URL` if the API runs somewhere else.
+
+## Web app
+
+The `frontend/` folder is a React + TypeScript app built with Vite. It talks only to the REST and WebSocket APIs above.
+
+- **Sign up / log in:** calls `/api/auth/register` and `/api/auth/login` and keeps the JWT in session storage for the browser tab.
+- **Accounts:** lists your accounts with balances (`GET /api/accounts`) and opens new ones.
+- **Account page:** deposits and the latest 50 transactions, with incoming amounts in green and outgoing in red.
+- **Transfer:** sends `POST /api/transfers` with an `Idempotency-Key` generated in the browser. After a transfer, "Send again with the same key" replays the exact request, and the page shows that the backend returns the original transaction ID while the balance changes only once.
+- **Live events:** connects to `/ws` over STOMP with the JWT in the `CONNECT` frame, subscribes to `/user/queue/transactions`, drops duplicate events by `eventId`, and refreshes balances when an event arrives.
+- Rate-limit (429) and expired-token responses show a clear message; an expired token logs the user out.
+
 ## Initial API flow
 
 1. `POST /api/auth/register`
 2. `POST /api/auth/login`
 3. Copy the JWT.
 4. Use `Authorization: Bearer <token>`.
-5. `POST /api/accounts`
+5. `POST /api/accounts` (open an account), `GET /api/accounts` (list your accounts)
 6. `POST /api/accounts/{id}/deposit`
 7. Transfer between two accounts with:
    - `POST /api/transfers`
    - `Idempotency-Key: <unique-key>`
-8. View transactions with `GET /api/transactions`
+8. View an account's latest 50 transactions with `GET /api/transactions/account/{accountId}`
 
 ## Important design rule
 
@@ -175,7 +197,10 @@ No user, account, transaction, idempotency, or token identifiers are metric labe
 - Prometheus/Grafana
 - Load testing
 
-### Phase 4 — Deployment
+### Phase 4 — Frontend
+- React web app for login, accounts, deposits, transfers and live notifications
+
+### Phase 5 — Deployment
 - Docker image
 - CI/CD
 - Optional cloud deployment

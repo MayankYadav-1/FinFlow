@@ -7,6 +7,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.UUID;
 
 @Service
@@ -27,6 +28,10 @@ public class AccountService {
         return accounts.save(new Account(
                 UUID.randomUUID(), user, number, "INR", BigDecimal.ZERO, OffsetDateTime.now()
         ));
+    }
+
+    public List<Account> listOwned(UUID userId) {
+        return accounts.findByUserIdOrderByCreatedAtAsc(userId);
     }
 
     public Account getOwned(UUID userId, UUID accountId) {
