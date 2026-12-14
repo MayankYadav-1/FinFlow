@@ -5,6 +5,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.UUID;
 
 @RestController
@@ -24,6 +25,13 @@ public class AccountController {
     public AccountResponse create(Authentication auth) {
         Account a = service.create(UUID.fromString(auth.getName()));
         return AccountResponse.from(a);
+    }
+
+    @GetMapping
+    public List<AccountResponse> list(Authentication auth) {
+        return service.listOwned(UUID.fromString(auth.getName())).stream()
+                .map(AccountResponse::from)
+                .toList();
     }
 
     @GetMapping("/{id}")

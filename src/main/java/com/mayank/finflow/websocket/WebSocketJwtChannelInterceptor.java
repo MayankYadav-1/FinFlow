@@ -8,6 +8,7 @@ import org.springframework.messaging.simp.stomp.StompCommand;
 import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
 import org.springframework.messaging.support.ChannelInterceptor;
 import org.springframework.messaging.support.MessageBuilder;
+import org.springframework.messaging.support.MessageHeaderAccessor;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.stereotype.Component;
@@ -26,12 +27,18 @@ public class WebSocketJwtChannelInterceptor implements ChannelInterceptor {
 
     @Override
     public Message<?> preSend(Message<?> message, MessageChannel channel) {
-        StompHeaderAccessor accessor = StompHeaderAccessor.wrap(message);
+        // Use the message's own (mutable) accessor where there is one. Spring copies the user
+        // set on CONNECT into the WebSocket session from this accessor; setting it on a copy
+        // made by StompHeaderAccessor.wrap() is lost, and every later SUBSCRIBE has no user.
+        StompHeaderAccessor original = MessageHeaderAccessor.getAccessor(message, StompHeaderAccessor.class);
+        StompHeaderAccessor accessor = original != null ? original : StompHeaderAccessor.wrap(message);
         StompCommand command = accessor.getCommand();
 
         if (command == StompCommand.CONNECT) {
             authenticateConnect(message, accessor);
-            return MessageBuilder.createMessage(message.getPayload(), accessor.getMessageHeaders());
+            return original != null
+                    ? message
+                    : MessageBuilder.createMessage(message.getPayload(), accessor.getMessageHeaders());
         }
 
         if (command == StompCommand.SUBSCRIBE) {
